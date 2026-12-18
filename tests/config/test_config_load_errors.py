@@ -3,7 +3,21 @@ import json
 import pytest
 
 from nanobot.config.errors import ConfigLoadError
-from nanobot.config.loader import load_config, resolve_config_env_vars, save_config
+from nanobot.config.loader import (
+    load_config,
+    read_legacy_heartbeat_enabled,
+    resolve_config_env_vars,
+    save_config,
+)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_load_config_with_or_without_utf8_bom(tmp_path, encoding: str) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"gateway": {"port": 18792, "heartbeat": {"enabled": false}}}', encoding=encoding)
+
+    assert load_config(path).gateway.port == 18792
+    assert read_legacy_heartbeat_enabled(path) is False
 
 
 def test_load_config_defaults_env_resolution_and_legacy_cleanup(
@@ -51,15 +65,17 @@ def test_load_config_defaults_env_resolution_and_legacy_cleanup(
         assert saved["providers"]["custom"]["apiBase"] == "http://model:8000/v1"
 
 
-def test_load_config_fails_fast_on_invalid_json_root_and_schema(tmp_path) -> None:
-    # Invalid JSON fails fast with line/column info.
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_load_config_fails_fast_on_invalid_json(tmp_path, encoding: str) -> None:
     bad_json = tmp_path / "bad_json.json"
-    bad_json.write_text("{broken json", encoding="utf-8")
+    bad_json.write_text("{broken json", encoding=encoding)
     with pytest.raises(ConfigLoadError) as exc_info:
         load_config(bad_json)
     assert exc_info.value.kind == "invalid_json"
     assert "line 1, column 2" in str(exc_info.value)
 
+
+def test_load_config_fails_fast_on_invalid_root_and_schema(tmp_path) -> None:
     # Non-object JSON roots are rejected with expected type details.
     for i, (content, root_type) in enumerate([("[]", "list"), ("null", "NoneType"), ('"value"', "str")]):
         root_path = tmp_path / f"root_{i}.json"
